@@ -1,0 +1,1057 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Cut it right - Pro Audio Editor</title>
+    
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+    
+    <!-- External Libraries -->
+    <script src="https://unpkg.com/wavesurfer.js@7/dist/wavesurfer.min.js"></script>
+    <script src="https://unpkg.com/wavesurfer.js@7/dist/plugins/regions.min.js"></script>
+    <script src="https://unpkg.com/wavesurfer.js@7/dist/plugins/timeline.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"></script>
+
+    <style>
+        :root {
+            --bg-color: #050505;
+            --surface-color: #121212;
+            --surface-hover: #1e1e1e;
+            --border-color: #333;
+            --text-main: #e0e0e0;
+            --text-dim: #888;
+            --accent: #3b82f6; /* Blue accent */
+            --accent-glow: rgba(59, 130, 246, 0.3);
+            --danger: #ef4444;
+            --success: #10b981;
+            
+            --region-bg: rgba(59, 130, 246, 0.2);
+            --region-border: #3b82f6;
+            --handle-width: 4px;
+        }
+
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            outline: none;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            font-family: 'Outfit', sans-serif;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* --- Header --- */
+        header {
+            padding: 1rem 1.5rem;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: rgba(5, 5, 5, 0.9);
+            border-bottom: 1px solid var(--border-color);
+            z-index: 50;
+        }
+
+        .brand-group {
+            display: flex;
+            flex-direction: column;
+        }
+
+        h1.brand {
+            font-family: 'Outfit', sans-serif;
+            font-weight: 600;
+            font-size: 1.5rem;
+            margin: 0;
+            letter-spacing: -0.5px;
+            background: linear-gradient(90deg, #fff, #888);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .subtitle {
+            font-size: 0.75rem;
+            color: var(--text-dim);
+            font-family: 'Space Mono', monospace;
+        }
+
+        /* --- Main Workspace --- */
+        main {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* --- Upload Screen --- */
+        #upload-screen {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 2rem;
+            animation: fadeIn 0.4s ease;
+        }
+
+        .drop-zone {
+            border: 2px dashed var(--border-color);
+            border-radius: 20px;
+            padding: 4rem;
+            text-align: center;
+            background: var(--surface-color);
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            max-width: 500px;
+            width: 100%;
+        }
+
+        .drop-zone:hover, .drop-zone.dragover {
+            border-color: var(--accent);
+            transform: scale(1.02);
+            box-shadow: 0 0 30px var(--accent-glow);
+        }
+
+        /* --- Editor Workspace (Grid) --- */
+        #editor-workspace {
+            display: none; /* Hidden by default */
+            flex-direction: column;
+            height: 100%;
+            width: 100%;
+        }
+
+        /* --- Toolbar (Top) --- */
+        .toolbar {
+            padding: 0.8rem 1.5rem;
+            background: var(--surface-color);
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            gap: 1rem;
+            align-items: center;
+            overflow-x: auto;
+            white-space: nowrap;
+        }
+
+        .tool-group {
+            display: flex;
+            gap: 0.5rem;
+            padding-right: 1rem;
+            border-right: 1px solid var(--border-color);
+        }
+        
+        .tool-group:last-child {
+            border-right: none;
+        }
+
+        /* --- Waveform Area (Middle) --- */
+        .wave-area {
+            flex: 1;
+            position: relative;
+            background: #080808;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            padding: 2rem 0;
+            overflow-y: hidden; /* Let wavesurfer handle scroll */
+        }
+
+        .wave-wrapper {
+            padding: 0 1rem;
+            position: relative;
+        }
+
+        #waveform {
+            width: 100%;
+        }
+
+        #wave-timeline {
+            height: 20px;
+            margin-top: 5px;
+        }
+
+        /* Custom Region Styling for "Brackets" effect */
+        /* Note: WaveSurfer renders regions as standard DOM elements now */
+        :global(.wavesurfer-region) {
+            border: 1px solid var(--region-border) !important;
+            border-radius: 4px;
+            z-index: 10 !important;
+        }
+
+        /* We inject these styles dynamically or rely on the plugin's structure */
+        /* Since we can't easily target shadow DOM or plugin internals with standard CSS if they use it,
+           we will use the '::part' or specific classes if available. 
+           WaveSurfer 7 regions are usually simple divs. We'll target them via the `color` param logic mostly,
+           but let's try to enhance handles via global CSS if possible. */
+
+        /* --- Action Bar (Bottom) --- */
+        .action-bar {
+            background: var(--surface-color);
+            border-top: 1px solid var(--border-color);
+            padding: 1rem 1.5rem;
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            align-items: center;
+            gap: 2rem;
+            z-index: 20;
+        }
+
+        /* --- Buttons & Inputs --- */
+        button.btn {
+            background: var(--surface-hover);
+            border: 1px solid var(--border-color);
+            color: var(--text-main);
+            padding: 0.6rem 1rem;
+            border-radius: 8px;
+            cursor: pointer;
+            font-family: 'Outfit', sans-serif;
+            font-size: 0.9rem;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            transition: all 0.2s;
+            min-height: 40px;
+        }
+
+        button.btn:hover:not(:disabled) {
+            background: #2a2a2a;
+            border-color: #555;
+        }
+
+        button.btn:active:not(:disabled) {
+            transform: translateY(1px);
+        }
+
+        button.btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        button.btn-icon {
+            padding: 0.6rem;
+            aspect-ratio: 1;
+            justify-content: center;
+        }
+
+        button.btn-primary {
+            background: var(--text-main);
+            color: var(--bg-color);
+            border: none;
+        }
+
+        button.btn-primary:hover {
+            background: #fff;
+            box-shadow: 0 0 15px rgba(255,255,255,0.2);
+        }
+
+        button.btn-danger {
+            color: var(--danger);
+            border-color: rgba(239, 68, 68, 0.3);
+            background: rgba(239, 68, 68, 0.05);
+        }
+
+        button.btn-danger:hover {
+            background: rgba(239, 68, 68, 0.15);
+            border-color: var(--danger);
+        }
+
+        /* --- Inputs --- */
+        input[type="number"] {
+            background: #000;
+            border: 1px solid var(--border-color);
+            color: var(--accent);
+            font-family: 'Space Mono', monospace;
+            padding: 0.4rem;
+            border-radius: 4px;
+            width: 80px;
+            text-align: center;
+            font-size: 0.9rem;
+        }
+
+        .time-display {
+            display: flex;
+            gap: 1rem;
+            font-family: 'Space Mono', monospace;
+            font-size: 0.8rem;
+            color: var(--text-dim);
+            align-items: center;
+        }
+
+        .time-block {
+            display: flex;
+            flex-direction: column;
+            gap: 0.2rem;
+        }
+
+        /* --- Modals --- */
+        .modal-overlay {
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.8);
+            backdrop-filter: blur(8px);
+            z-index: 100;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            transition: opacity 0.3s;
+        }
+        
+        .modal-overlay.active { opacity: 1; }
+
+        .modal {
+            background: #1a1a1a;
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            padding: 2rem;
+            width: 90%;
+            max-width: 450px;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+        }
+
+        .modal-header {
+            font-size: 1.25rem;
+            margin-bottom: 1.5rem;
+            font-weight: 600;
+        }
+
+        .form-group {
+            margin-bottom: 1.2rem;
+        }
+        
+        .form-label {
+            display: block;
+            margin-bottom: 0.5rem;
+            font-size: 0.9rem;
+            color: var(--text-dim);
+        }
+
+        select, input[type="text"] {
+            width: 100%;
+            background: #000;
+            border: 1px solid var(--border-color);
+            color: white;
+            padding: 0.8rem;
+            border-radius: 8px;
+            font-family: 'Space Mono', monospace;
+        }
+
+        /* --- Mobile Adaptations --- */
+        @media (max-width: 768px) {
+            .action-bar {
+                grid-template-columns: 1fr;
+                gap: 1rem;
+                padding: 1rem;
+            }
+            
+            .toolbar {
+                padding: 0.8rem;
+                gap: 0.5rem;
+            }
+
+            .time-display {
+                display: none; /* Hide detailed times on mobile portrait to save space */
+            }
+
+            button.btn {
+                font-size: 0.8rem;
+                padding: 0.5rem 0.8rem;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <div class="brand-group">
+        <h1 class="brand">Cut it right</h1>
+        <span class="subtitle">PRO EDITOR</span>
+    </div>
+    <div>
+        <button class="btn btn-secondary" style="font-size: 0.8rem;" onclick="location.reload()">New Project</button>
+    </div>
+</header>
+
+<main>
+    <!-- Upload Screen -->
+    <div id="upload-screen">
+        <div class="drop-zone" id="drop-zone">
+            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-dim); margin-bottom: 1rem;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+            <h2 style="margin: 0 0 0.5rem 0; font-weight: 400;">Import Audio</h2>
+            <p style="color: var(--text-dim); margin: 0 0 2rem 0;">WAV, MP3, OGG, FLAC</p>
+            <button class="btn btn-primary" onclick="document.getElementById('file-input').click()">Select File</button>
+            <input type="file" id="file-input" hidden accept="audio/*">
+        </div>
+    </div>
+
+    <!-- Editor Workspace -->
+    <div id="editor-workspace">
+        
+        <!-- Editing Toolbar -->
+        <div class="toolbar">
+            <div class="tool-group">
+                <button class="btn btn-icon" id="undo-btn" title="Undo" disabled>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+                </button>
+                <button class="btn btn-icon" id="redo-btn" title="Redo" disabled>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
+                </button>
+            </div>
+
+            <div class="tool-group">
+                <button class="btn" id="trim-btn" title="Keep only selection">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+                    <span>Trim</span>
+                </button>
+                <button class="btn" id="cut-btn" title="Remove selection">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
+                    <span>Cut</span>
+                </button>
+                <button class="btn" id="silence-btn" title="Mute selection">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+                    <span>Silence</span>
+                </button>
+            </div>
+
+            <div class="tool-group" style="margin-left: auto; border: none;">
+                 <button class="btn" id="zoom-in-btn">+</button>
+                 <button class="btn" id="zoom-out-btn">-</button>
+            </div>
+        </div>
+
+        <!-- Waveform -->
+        <div class="wave-area">
+            <div class="wave-wrapper">
+                <div id="waveform"></div>
+                <div id="wave-timeline"></div>
+                <!-- Selection Hint Overlay -->
+                <div id="selection-hint" style="position: absolute; top: 10px; left: 50%; transform: translateX(-50%); font-size: 0.75rem; color: #666; pointer-events: none; opacity: 0.7;">
+                    Drag to select region
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom Controls -->
+        <div class="action-bar">
+            <!-- Transport -->
+            <div style="display: flex; gap: 0.5rem;">
+                <button class="btn btn-primary" id="play-pause-btn" style="width: 100px; justify-content: center;">
+                    Play
+                </button>
+                <button class="btn" id="loop-btn">Loop</button>
+            </div>
+
+            <!-- Time Display (Desktop) -->
+            <div class="time-display">
+                <div class="time-block">
+                    <span>START</span>
+                    <input type="number" id="start-time" step="0.1" value="0.0">
+                </div>
+                <div class="time-block">
+                    <span>END</span>
+                    <input type="number" id="end-time" step="0.1" value="0.0">
+                </div>
+                <div class="time-block">
+                    <span>DUR</span>
+                    <input type="number" id="duration" readonly value="0.0" style="color: var(--text-main); border-color: transparent; background: transparent;">
+                </div>
+            </div>
+
+            <!-- Export -->
+            <div style="display: flex; justify-content: flex-end;">
+                <button class="btn btn-primary" id="export-trigger-btn">
+                    Export Audio &rarr;
+                </button>
+            </div>
+        </div>
+    </div>
+</main>
+
+<!-- Save Modal -->
+<div id="save-modal" class="modal-overlay">
+    <div class="modal">
+        <div class="modal-header">Export Project</div>
+        
+        <div class="form-group">
+            <label class="form-label">Filename</label>
+            <input type="text" id="filename-input" value="edited_audio">
+        </div>
+
+        <div class="form-group">
+            <label class="form-label">Format</label>
+            <select id="export-format">
+                <option value="mp3">MP3 (Universal)</option>
+                <option value="wav">WAV (Lossless)</option>
+            </select>
+        </div>
+
+        <div class="form-group" id="bitrate-group">
+            <label class="form-label">Quality</label>
+            <select id="mp3-bitrate">
+                <option value="128">128 kbps</option>
+                <option value="192" selected>192 kbps (High)</option>
+                <option value="320">320 kbps (Max)</option>
+            </select>
+        </div>
+
+        <div style="display: flex; gap: 1rem; margin-top: 2rem;">
+            <button class="btn" style="flex: 1;" onclick="closeModal()">Cancel</button>
+            <button class="btn btn-primary" style="flex: 1;" id="confirm-save-btn">Download</button>
+        </div>
+    </div>
+</div>
+
+<!-- Loader -->
+<div id="loader" class="modal-overlay" style="z-index: 200;">
+    <div style="text-align: center;">
+        <svg width="50" height="50" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="animation: spin 1s linear infinite"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+        <div style="margin-top: 1rem; font-family: 'Space Mono'; letter-spacing: 2px;">PROCESSING</div>
+    </div>
+</div>
+
+<script>
+    /**
+     * CUT IT RIGHT - PRO AUDIO ENGINE
+     * Features: Non-linear editing (Trim, Cut, Silence), Undo/Redo, WaveSurfer visualization.
+     */
+
+    // --- State Management ---
+    const STATE = {
+        audioContext: new (window.AudioContext || window.webkitAudioContext)(),
+        originalBuffer: null, // The source of truth buffer (changes on edit)
+        history: [], // Stack of AudioBuffers for Undo
+        historyIndex: -1,
+        wavesurfer: null,
+        regions: null,
+        zoom: 50,
+        isPlaying: false
+    };
+
+    // --- DOM Elements ---
+    const UI = {
+        screens: {
+            upload: document.getElementById('upload-screen'),
+            editor: document.getElementById('editor-workspace'),
+            loader: document.getElementById('loader'),
+            modal: document.getElementById('save-modal')
+        },
+        buttons: {
+            undo: document.getElementById('undo-btn'),
+            redo: document.getElementById('redo-btn'),
+            play: document.getElementById('play-pause-btn'),
+            trim: document.getElementById('trim-btn'),
+            cut: document.getElementById('cut-btn'),
+            silence: document.getElementById('silence-btn')
+        },
+        inputs: {
+            start: document.getElementById('start-time'),
+            end: document.getElementById('end-time'),
+            duration: document.getElementById('duration'),
+            filename: document.getElementById('filename-input'),
+            format: document.getElementById('export-format')
+        }
+    };
+
+    // --- Initialization ---
+    function initWaveSurfer() {
+        if (STATE.wavesurfer) return;
+
+        // Create Gradient for Waveform
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        const gradient = ctx.createLinearGradient(0, 0, 0, 150);
+        gradient.addColorStop(0, '#555');      // Top
+        gradient.addColorStop(0.5, '#777');    // Middle (Lighter)
+        gradient.addColorStop(1, '#555');      // Bottom
+
+        const progressGradient = ctx.createLinearGradient(0, 0, 0, 150);
+        progressGradient.addColorStop(0, '#2563eb');   // Top Blue
+        progressGradient.addColorStop(0.5, '#60a5fa'); // Middle Lighter Blue
+        progressGradient.addColorStop(1, '#2563eb');   // Bottom Blue
+
+        STATE.wavesurfer = WaveSurfer.create({
+            container: '#waveform',
+            waveColor: gradient,
+            progressColor: progressGradient,
+            cursorColor: '#ffffff',
+            barWidth: 2,
+            barGap: 3,
+            height: 180, // Taller waveform
+            normalize: true,
+            backend: 'WebAudio', 
+            minPxPerSec: STATE.zoom,
+            autoScroll: true,
+            hideScrollbar: false,
+        });
+
+        // Regions Plugin with "Bracket" styling
+        STATE.regions = STATE.wavesurfer.registerPlugin(WaveSurfer.Regions.create());
+        
+        // Inject Custom Styles for Region Brackets
+        // We do this by monitoring region creation or just global CSS if supported
+        // Here we rely on the specific border/color params + CSS in header
+        
+        // Timeline Plugin
+        STATE.wavesurfer.registerPlugin(WaveSurfer.Timeline.create({
+            container: '#wave-timeline',
+            primaryLabelInterval: 5,
+            secondaryLabelInterval: 1,
+            style: {
+                fontSize: '11px',
+                color: '#888',
+                fontFamily: 'Space Mono'
+            }
+        }));
+
+        // Events
+        STATE.wavesurfer.on('ready', () => {
+            updateTimeDisplay();
+            // Default selection with clear handles
+            const dur = STATE.wavesurfer.getDuration();
+            addRegion(dur * 0.1, dur * 0.9);
+            document.getElementById('selection-hint').style.display = 'none'; // Hide hint once loaded
+        });
+
+        STATE.wavesurfer.on('play', () => {
+            STATE.isPlaying = true;
+            UI.buttons.play.textContent = "Pause";
+            UI.buttons.play.classList.add('active');
+        });
+
+        STATE.wavesurfer.on('pause', () => {
+            STATE.isPlaying = false;
+            UI.buttons.play.textContent = "Play";
+            UI.buttons.play.classList.remove('active');
+        });
+
+        STATE.wavesurfer.on('finish', () => {
+            STATE.isPlaying = false;
+            UI.buttons.play.textContent = "Play";
+        });
+
+        STATE.regions.on('region-updated', (region) => {
+            UI.inputs.start.value = region.start.toFixed(2);
+            UI.inputs.end.value = region.end.toFixed(2);
+            UI.inputs.duration.value = (region.end - region.start).toFixed(2);
+            
+            // Add custom handle styling dynamically if needed, 
+            // though CSS :global handles most of it.
+            region.element.style.borderLeft = '4px solid #3b82f6';
+            region.element.style.borderRight = '4px solid #3b82f6';
+            region.element.style.borderTop = '1px solid rgba(59, 130, 246, 0.5)';
+            region.element.style.borderBottom = '1px solid rgba(59, 130, 246, 0.5)';
+        });
+
+        STATE.regions.on('region-created', (region) => {
+            // Immediate style application
+             region.element.style.borderLeft = '4px solid #3b82f6';
+             region.element.style.borderRight = '4px solid #3b82f6';
+        });
+        
+        // Loop region logic
+        STATE.regions.on('region-out', (region) => {
+            if(document.getElementById('loop-btn').classList.contains('active-loop')) {
+                region.play();
+            }
+        });
+    }
+
+    // --- File Handling ---
+    const dropZone = document.getElementById('drop-zone');
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+    dropZone.addEventListener('dragleave', e => { e.preventDefault(); dropZone.classList.remove('dragover'); });
+    dropZone.addEventListener('drop', e => {
+        e.preventDefault();
+        if(e.dataTransfer.files.length) loadFile(e.dataTransfer.files[0]);
+    });
+
+    document.getElementById('file-input').addEventListener('change', e => {
+        if(e.target.files.length) loadFile(e.target.files[0]);
+    });
+
+    async function loadFile(file) {
+        if(!file.type.startsWith('audio/')) return alert("Not an audio file");
+        
+        showLoader(true);
+        UI.screens.upload.style.display = 'none';
+        UI.screens.editor.style.display = 'flex';
+        initWaveSurfer();
+
+        try {
+            const arrayBuffer = await file.arrayBuffer();
+            const audioBuffer = await STATE.audioContext.decodeAudioData(arrayBuffer);
+            
+            // Set Initial State
+            pushHistory(audioBuffer);
+            loadBufferToSurfer(audioBuffer);
+            
+            // Set filename suggestion
+            let name = file.name.replace(/\.[^/.]+$/, "");
+            UI.inputs.filename.value = name + "_edited";
+
+        } catch (e) {
+            console.error(e);
+            alert("Error decoding audio.");
+            location.reload();
+        } finally {
+            showLoader(false);
+        }
+    }
+
+    function loadBufferToSurfer(buffer) {
+        STATE.originalBuffer = buffer;
+        const wavBlob = bufferToWavBlob(buffer);
+        const url = URL.createObjectURL(wavBlob);
+        STATE.wavesurfer.load(url);
+    }
+
+    // --- History System (Undo/Redo) ---
+    function pushHistory(buffer) {
+        // Remove future states if we are in middle of stack
+        if (STATE.historyIndex < STATE.history.length - 1) {
+            STATE.history = STATE.history.slice(0, STATE.historyIndex + 1);
+        }
+        STATE.history.push(buffer);
+        STATE.historyIndex++;
+        
+        // Limit stack size to 10 to save memory
+        if (STATE.history.length > 10) {
+            STATE.history.shift();
+            STATE.historyIndex--;
+        }
+        updateHistoryButtons();
+    }
+
+    function undo() {
+        if (STATE.historyIndex > 0) {
+            STATE.historyIndex--;
+            const prevBuffer = STATE.history[STATE.historyIndex];
+            loadBufferToSurfer(prevBuffer);
+            updateHistoryButtons();
+        }
+    }
+
+    function redo() {
+        if (STATE.historyIndex < STATE.history.length - 1) {
+            STATE.historyIndex++;
+            const nextBuffer = STATE.history[STATE.historyIndex];
+            loadBufferToSurfer(nextBuffer);
+            updateHistoryButtons();
+        }
+    }
+
+    function updateHistoryButtons() {
+        UI.buttons.undo.disabled = STATE.historyIndex <= 0;
+        UI.buttons.redo.disabled = STATE.historyIndex >= STATE.history.length - 1;
+    }
+
+    UI.buttons.undo.onclick = undo;
+    UI.buttons.redo.onclick = redo;
+
+    // --- Audio Editing Operations ---
+
+    function getSelectedRegion() {
+        const regions = STATE.regions.getRegions();
+        return regions.length > 0 ? regions[0] : null;
+    }
+
+    // 1. TRIM (Keep only selection)
+    UI.buttons.trim.onclick = async () => {
+        const region = getSelectedRegion();
+        if (!region) return alert("Select a region to trim.");
+        
+        showLoader(true);
+        setTimeout(() => {
+            const buffer = STATE.originalBuffer;
+            const sRate = buffer.sampleRate;
+            const startFrame = Math.floor(region.start * sRate);
+            const endFrame = Math.floor(region.end * sRate);
+            const newLen = endFrame - startFrame;
+
+            const newBuffer = STATE.audioContext.createBuffer(buffer.numberOfChannels, newLen, sRate);
+
+            for (let c = 0; c < buffer.numberOfChannels; c++) {
+                const chanData = buffer.getChannelData(c);
+                const newChanData = newBuffer.getChannelData(c);
+                for (let i = 0; i < newLen; i++) {
+                    newChanData[i] = chanData[startFrame + i];
+                }
+            }
+
+            pushHistory(newBuffer);
+            loadBufferToSurfer(newBuffer);
+            STATE.regions.clearRegions();
+            showLoader(false);
+        }, 50);
+    };
+
+    // 2. CUT (Delete selection)
+    UI.buttons.cut.onclick = async () => {
+        const region = getSelectedRegion();
+        if (!region) return alert("Select a region to cut.");
+
+        showLoader(true);
+        setTimeout(() => {
+            const buffer = STATE.originalBuffer;
+            const sRate = buffer.sampleRate;
+            const startFrame = Math.floor(region.start * sRate);
+            const endFrame = Math.floor(region.end * sRate);
+            
+            // Length of part before + length of part after
+            const part1Len = startFrame;
+            const part2Len = buffer.length - endFrame;
+            const newLen = part1Len + part2Len;
+
+            const newBuffer = STATE.audioContext.createBuffer(buffer.numberOfChannels, newLen, sRate);
+
+            for (let c = 0; c < buffer.numberOfChannels; c++) {
+                const oldData = buffer.getChannelData(c);
+                const newData = newBuffer.getChannelData(c);
+                
+                // Copy Part 1
+                newData.set(oldData.subarray(0, startFrame), 0);
+                // Copy Part 2
+                newData.set(oldData.subarray(endFrame), startFrame);
+            }
+
+            pushHistory(newBuffer);
+            loadBufferToSurfer(newBuffer);
+            STATE.regions.clearRegions();
+            showLoader(false);
+        }, 50);
+    };
+
+    // 3. SILENCE (Mute selection)
+    UI.buttons.silence.onclick = async () => {
+        const region = getSelectedRegion();
+        if (!region) return alert("Select a region to silence.");
+
+        showLoader(true);
+        setTimeout(() => {
+            const buffer = STATE.originalBuffer;
+            const sRate = buffer.sampleRate;
+            const startFrame = Math.floor(region.start * sRate);
+            const endFrame = Math.floor(region.end * sRate);
+
+            // Clone buffer
+            const newBuffer = STATE.audioContext.createBuffer(buffer.numberOfChannels, buffer.length, sRate);
+
+            for (let c = 0; c < buffer.numberOfChannels; c++) {
+                const oldData = buffer.getChannelData(c);
+                const newData = newBuffer.getChannelData(c);
+                newData.set(oldData); // Copy all
+                
+                // Zero out range
+                for(let i = startFrame; i < endFrame; i++) {
+                    if(i < newData.length) newData[i] = 0;
+                }
+            }
+
+            pushHistory(newBuffer);
+            loadBufferToSurfer(newBuffer);
+            showLoader(false);
+        }, 50);
+    };
+
+    // --- Helpers ---
+    function addRegion(start, end) {
+        STATE.regions.clearRegions();
+        STATE.regions.addRegion({
+            start: start,
+            end: end,
+            color: 'rgba(59, 130, 246, 0.2)', // Slightly more visible
+            drag: true,
+            resize: true
+        });
+    }
+
+    function updateTimeDisplay() {
+        // ...
+    }
+
+    function showLoader(show) {
+        UI.screens.loader.classList.toggle('active', show);
+        UI.screens.loader.style.display = show ? 'flex' : 'none';
+    }
+
+    function bufferToWavBlob(buffer) {
+        const numOfChan = buffer.numberOfChannels,
+            length = buffer.length * numOfChan * 2 + 44,
+            bufferArr = new ArrayBuffer(length),
+            view = new DataView(bufferArr),
+            channels = [],
+            sampleRate = buffer.sampleRate;
+        let offset = 0,
+            pos = 0;
+
+        // write WAVE header
+        setUint32(0x46464952); // "RIFF"
+        setUint32(length - 8); // file length - 8
+        setUint32(0x45564157); // "WAVE"
+
+        setUint32(0x20746d66); // "fmt " chunk
+        setUint32(16); // length = 16
+        setUint16(1); // PCM (uncompressed)
+        setUint16(numOfChan);
+        setUint32(sampleRate);
+        setUint32(sampleRate * 2 * numOfChan); // avg. bytes/sec
+        setUint16(numOfChan * 2); // block-align
+        setUint16(16); // 16-bit (hardcoded in this writer)
+
+        setUint32(0x61746164); // "data" - chunk
+        setUint32(length - pos - 4); // chunk length
+
+        // write interleaved data
+        for (let i = 0; i < buffer.numberOfChannels; i++)
+            channels.push(buffer.getChannelData(i));
+
+        while (pos < buffer.length) {
+            for (let i = 0; i < numOfChan; i++) {
+                let sample = Math.max(-1, Math.min(1, channels[i][pos])); // clamp
+                sample = (0.5 + sample < 0 ? sample * 32768 : sample * 32767) | 0; // scale to 16-bit signed int
+                view.setInt16(offset, sample, true); // write 16-bit sample
+                offset += 2;
+            }
+            pos++;
+        }
+
+        return new Blob([bufferArr], { type: "audio/wav" });
+
+        function setUint16(data) {
+            view.setUint16(offset, data, true);
+            offset += 2;
+        }
+
+        function setUint32(data) {
+            view.setUint32(offset, data, true);
+            offset += 4;
+        }
+    }
+
+    // --- Controls ---
+    UI.buttons.play.onclick = () => STATE.wavesurfer.playPause();
+    
+    document.getElementById('loop-btn').onclick = function() {
+        this.classList.toggle('active-loop');
+        if(this.classList.contains('active-loop')) {
+            this.style.background = 'var(--accent)';
+            this.style.color = '#fff';
+        } else {
+            this.style.background = '';
+            this.style.color = '';
+        }
+    };
+
+    document.getElementById('zoom-in-btn').onclick = () => { STATE.wavesurfer.zoom(STATE.zoom += 20); };
+    document.getElementById('zoom-out-btn').onclick = () => { STATE.wavesurfer.zoom(Math.max(10, STATE.zoom -= 20)); };
+
+    // --- Modal & Export ---
+    document.getElementById('export-trigger-btn').onclick = () => {
+        UI.screens.modal.style.display = 'flex';
+        setTimeout(()=>UI.screens.modal.classList.add('active'), 10);
+    };
+
+    function closeModal() {
+        UI.screens.modal.classList.remove('active');
+        setTimeout(()=>UI.screens.modal.style.display = 'none', 300);
+    }
+    window.closeModal = closeModal;
+
+    document.getElementById('confirm-save-btn').onclick = async () => {
+        closeModal();
+        showLoader(true);
+        
+        // Use a timeout to allow UI to render loader
+        setTimeout(() => {
+            const format = UI.inputs.format.value;
+            const bitrate = parseInt(document.getElementById('mp3-bitrate').value);
+            const filename = UI.inputs.filename.value;
+            
+            // Check if region exists. If so, export region. Else export whole track.
+            const region = getSelectedRegion();
+            let exportBuffer = STATE.originalBuffer;
+            
+            // If region selected, Slice it for export
+            if (region) {
+                const sRate = STATE.originalBuffer.sampleRate;
+                const startFrame = Math.floor(region.start * sRate);
+                const endFrame = Math.floor(region.end * sRate);
+                const len = endFrame - startFrame;
+                exportBuffer = STATE.audioContext.createBuffer(STATE.originalBuffer.numberOfChannels, len, sRate);
+                for (let c=0; c<STATE.originalBuffer.numberOfChannels; c++) {
+                    exportBuffer.getChannelData(c).set(STATE.originalBuffer.getChannelData(c).subarray(startFrame, endFrame));
+                }
+            }
+
+            // ENCODE
+            let blob;
+            if(format === 'mp3') {
+                blob = encodeMP3(exportBuffer, bitrate);
+                downloadBlob(blob, filename + ".mp3");
+            } else {
+                blob = bufferToWavBlob(exportBuffer);
+                downloadBlob(blob, filename + ".wav");
+            }
+            
+            showLoader(false);
+        }, 100);
+    };
+
+    function downloadBlob(blob, name) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.style.display = 'none';
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        URL.revokeObjectURL(url);
+    }
+
+    function encodeMP3(buffer, bitrate) {
+        // Simple MP3 encoder wrapper for Lamejs
+        const channels = buffer.numberOfChannels;
+        const sRate = buffer.sampleRate;
+        const samples = buffer.length;
+        const mp3encoder = new lamejs.Mp3Encoder(channels, sRate, bitrate);
+        const mp3Data = [];
+        
+        const left = buffer.getChannelData(0);
+        const right = channels > 1 ? buffer.getChannelData(1) : left;
+        
+        const sampleBlockSize = 1152;
+        const leftInt = new Int16Array(sampleBlockSize);
+        const rightInt = new Int16Array(sampleBlockSize);
+        
+        for (let i = 0; i < samples; i += sampleBlockSize) {
+            for(let j=0; j<sampleBlockSize && i+j < samples; j++) {
+                // Float to Int16
+                let l = left[i+j];
+                let r = right[i+j];
+                l = l < 0 ? l * 32768 : l * 32767;
+                r = r < 0 ? r * 32768 : r * 32767;
+                leftInt[j] = Math.max(-32768, Math.min(32767, l));
+                rightInt[j] = Math.max(-32768, Math.min(32767, r));
+            }
+            
+            const mp3buf = mp3encoder.encodeBuffer(leftInt, rightInt);
+            if (mp3buf.length > 0) mp3Data.push(mp3buf);
+        }
+        
+        const end = mp3encoder.flush();
+        if (end.length > 0) mp3Data.push(end);
+        
+        return new Blob(mp3Data, {type: 'audio/mp3'});
+    }
+
+</script>
+</body>
+</html>
